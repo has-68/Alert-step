@@ -1,0 +1,29 @@
+name: Alerte EMA
+on:
+  schedule:
+    - cron: "1-59/5 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: alerte
+jobs:
+  alerte:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install websocket-client==1.8.0
+      - run: python alerte.py
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          TEST: ${{ github.event_name }}
+      - run: |
+          if [ -f etat.txt ]; then
+            git config user.name bot
+            git config user.email bot@users.noreply.github.com
+            git add etat.txt
+            git diff --cached --quiet || (git commit -m etat && git push)
+          fi
