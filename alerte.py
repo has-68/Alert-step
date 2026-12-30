@@ -3,7 +3,7 @@ from websocket import create_connection  # paquet websocket-client
 
 # noms tels qu'affichés dans MT5 (mettez # devant pour en retirer un)
 MARCHES = [
-    "Step Index",
+    "Step Index 100",
     "High Frequency Vol 10 Index",
     "High Frequency Vol 25 Index",
     "High Frequency Vol 50 Index",
