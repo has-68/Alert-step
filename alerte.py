@@ -4,11 +4,6 @@ from websocket import create_connection  # paquet websocket-client
 # noms tels qu'affichés dans MT5 (mettez # devant pour en retirer un)
 MARCHES = [
     "Step Index 100",
-    "High Frequency Vol 10 Index",
-    "High Frequency Vol 25 Index",
-    "High Frequency Vol 50 Index",
-    "High Frequency Vol 75 Index",
-    "High Frequency Vol 100 Index",
 ]
 RAPIDE, LENTE = 9, 10   # violet et jaune
 TENDANCE = 100          # ligne blanche
@@ -34,8 +29,7 @@ def codes():
 def bougies(symbole):
     r = demander({"ticks_history": symbole, "style": "candles",
                   "granularity": DUREE, "count": 1000, "end": "latest"})
-    # on garde seulement les bougies terminées
-    return [c for c in r["candles"] if int(c["epoch"]) + DUREE <= time.time()]
+    return r["candles"]   # la dernière bougie est encore en cours
 
 def ema(valeurs, periode):
     k = 2 / (periode + 1)
@@ -49,45 +43,30 @@ def telegram(texte):
     data = urllib.parse.urlencode({"chat_id": os.environ["CHAT_ID"], "text": texte}).encode()
     urllib.request.urlopen(url, data, timeout=30)
 
-def signaux(b, prix):
-    """La blanche est croisée par les deux autres, puis bougie de confirmation."""
-    r, l, t = ema(prix, RAPIDE), ema(prix, LENTE), ema(prix, TENDANCE)
-    res, cote = [], 0
-    for i in range(len(prix)):
-        if min(r[i], l[i]) > t[i]:
-            nouveau = 1
-        elif max(r[i], l[i]) < t[i]:
-            nouveau = -1
-        else:
-            continue          # la blanche est entre les deux : on attend
-        if cote and nouveau != cote:
-            sens = "HAUSSIER" if nouveau == 1 else "BAISSIER"
-            res.append((i, "croisement", sens))
-            j = i + 1
-            if j < len(prix):
-                ouverture = float(b[j]["open"])
-                if nouveau == 1 and prix[j] > ouverture and prix[j] > max(r[j], l[j], t[j]):
-                    res.append((j, "confirmation", "ACHAT (BUY)"))
-                if nouveau == -1 and prix[j] < ouverture and prix[j] < min(r[j], l[j], t[j]):
-                    res.append((j, "confirmation", "VENTE (SELL)"))
-        cote = nouveau
-    return res
-
 def analyser(symbole, nom, etat):
     b = bougies(symbole)
     prix = [float(c["close"]) for c in b]
-    for i, genre, sens in signaux(b, prix):
+    r, l, t = ema(prix, RAPIDE), ema(prix, LENTE), ema(prix, TENDANCE)
+    # seulement la bougie en cours et la précédente : pas de vieux signaux
+    for i in (len(b) - 2, len(b) - 1):
+        if r[i-1] <= t[i-1] and r[i] > t[i]:
+            sens = "HAUSSIER (vers le haut)"
+        elif r[i-1] >= t[i-1] and r[i] < t[i]:
+            sens = "BAISSIER (vers le bas)"
+        else:
+            continue
+        # la violette doit être encore du même côté maintenant
+        if (r[-1] > t[-1]) != (r[i] > t[i]):
+            continue
         epoch = int(b[i]["epoch"])
-        # signaux récents (1 heure) et pas encore envoyés
-        if i >= len(b) - 4 and epoch > etat.get(symbole + genre, 0):
-            heure = time.strftime("%H:%M", time.gmtime(epoch + DUREE + 3600))
-            if genre == "croisement":
-                titre = f"Croisement {sens} avec l'EMA {TENDANCE}, attendez la confirmation"
-            else:
-                titre = f"CONFIRMÉ : {sens}"
-            telegram(f"{nom} M15 : {titre}. {heure} (UTC+1), prix {prix[i]}.")
-            etat[symbole + genre] = epoch
-            json.dump(etat, open(ETAT, "w"))
+        if epoch <= etat.get(symbole, 0):
+            continue
+        debut = time.strftime("%H:%M", time.gmtime(epoch))
+        telegram(f"{nom} M15 : la violette croise la blanche, {sens}.\n"
+                 f"Bougie de {debut} (heure MT5 si GMT). Prix {prix[-1]}\n"
+                 f"Violette {r[-1]:.2f} | Jaune {l[-1]:.2f} | Blanche {t[-1]:.2f}")
+        etat[symbole] = epoch
+        json.dump(etat, open(ETAT, "w"))
 
 def main():
     test = os.environ.get("TEST") == "workflow_dispatch"
